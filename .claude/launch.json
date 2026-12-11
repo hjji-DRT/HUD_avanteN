@@ -1,0 +1,25 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "hud-preview",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "hud-web-mock",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "tools/mock_server.py"
+      ],
+      "port": 8766
+    }
+  ]
+}

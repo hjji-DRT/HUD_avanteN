@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HUD Preview</title>
+<style>
+  @font-face { font-family: BarlowBI; src: url(../fonts/src/Barlow-BlackItalic.ttf); }
+  @font-face { font-family: BarlowEBI; src: url(../fonts/src/Barlow-ExtraBoldItalic.ttf); }
+  :root { --bg: #15181c; --fg: #d8dde3; --muted: #8a939d; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 -apple-system, system-ui, sans-serif; }
+  .wrap { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  canvas { background: #000; width: 960px; max-width: 100%; image-rendering: pixelated;
+           border: 1px solid #333; }
+  .panel { display: grid; gap: 10px; min-width: 260px; }
+  label { display: grid; grid-template-columns: 90px 1fr 52px; gap: 8px; align-items: center; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c" width="480" height="320"></canvas>
+  <div class="panel">
+    <label>RPM <input id="rpm" type="range" min="0" max="7000" value="5200"><span id="rpmv"></span></label>
+    <label>Speed <input id="spd" type="range" min="0" max="250" value="102"><span id="spdv"></span></label>
+    <label>Boost kPa <input id="bst" type="range" min="-80" max="200" value="130"><span id="bstv"></span></label>
+    <label>Ghost px <input id="gh" type="range" min="0" max="12" value="5"><span id="ghv"></span></label>
+    <div class="row">
+      <label style="display:flex"><input id="tl" type="checkbox" checked> Left</label>
+      <label style="display:flex"><input id="tr" type="checkbox"> Right</label>
+      <label style="display:flex"><input id="mir" type="checkbox"> Mirror</label>
+      <label style="display:flex"><input id="anim" type="checkbox"> Animate</label>
+    </div>
+    <div class="muted">Layout from main/hud_layout.h. Ghost = second reflection<br>
+      (offset copy at 35%). 1 canvas px = 1 LCD px.</div>
+  </div>
+</div>
+<script>
+const RPM_MAX = 7000, REDLINE = 6250, SHIFT = 6500;
+let L = {};
+const F = {};   // font metrics: {lh, bl}
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = 480; off.height = 320;
+const o = off.getContext('2d');
+
+function parseLayout(txt) {
+  for (const m of txt.matchAll(/#define\s+(\w+)\s+([-\d.]+)f?/g)) L[m[1]] = parseFloat(m[2]);
+  L.SWEEP_OFF_OPA = 0.2;
+}
+function bez(t) {
+  const u = 1 - t, b0 = u*u*u, b1 = 3*u*u*t, b2 = 3*u*t*t, b3 = t*t*t;
+  return [b0*L.SWEEP_P0X + b1*L.SWEEP_P1X + b2*L.SWEEP_P2X + b3*L.SWEEP_P3X,
+          b0*L.SWEEP_P0Y + b1*L.SWEEP_P1Y + b2*L.SWEEP_P2Y + b3*L.SWEEP_P3Y];
+}
+function mix(a, b, f) {
+  f = Math.max(0, Math.min(1, f));
+  const ca = [a>>16, (a>>8)&255, a&255], cb = [b>>16, (b>>8)&255, b&255];
+  return `rgb(${ca.map((v,i)=>Math.round(v+(cb[i]-v)*f)).join(',')})`;
+}
+function geometry() {
+  const N = 256, px = [], py = [], len = [0];
+  for (let i = 0; i <= N; i++) { const [x,y] = bez(i/N); px.push(x); py.push(y);
+    if (i) len.push(len[i-1] + Math.hypot(x-px[i-1], y-py[i-1])); }
+  const S = L.SWEEP_SEGS, pitch = len[N]/S, half = (pitch - 4)/2, segs = [];
+  for (let s = 0, k = 1; s < S; s++) {
+    const at = (s+.5)*pitch; while (k < N && len[k] < at) k++;
+    const f = (at-len[k-1])/(len[k]-len[k-1]);
+    const cx = px[k-1]+(px[k]-px[k-1])*f, cy = py[k-1]+(py[k]-py[k-1])*f;
+    let tx = px[k]-px[k-1], ty = py[k]-py[k-1]; const tl = Math.hypot(tx,ty); tx/=tl; ty/=tl;
+    const nx = ty, ny = -tx, g = s/(S-1);
+    const th = L.SWEEP_TH_MIN + (L.SWEEP_TH_MAX-L.SWEEP_TH_MIN)*Math.pow(g,1.6), sk = th*L.SWEEP_SKEW;
+    const A = [cx-tx*half, cy-ty*half], B = [cx+tx*half, cy+ty*half];
+    const C = [B[0]+nx*th+tx*sk, B[1]+ny*th+ty*sk], D = [A[0]+nx*th+tx*sk, A[1]+ny*th+ty*sk];
+    const segRpm = (s+1)*RPM_MAX/S, fr = segRpm/RPM_MAX, red = segRpm > REDLINE;
+    const color = red ? '#ff2e2e' : fr > .55 ? mix(0xFFB21E, 0xFF5A1E, (fr-.55)/(REDLINE/RPM_MAX-.55))
+                                             : mix(0x2F8CFF, 0xB4F0FF, fr/.55);
+    const hp = pitch/2, ofs = L.SWEEP_RED_OFFSET, w = L.SWEEP_RED_WIDTH;
+    const r0 = [cx-tx*hp-nx*ofs, cy-ty*hp-ny*ofs], r1 = [cx+tx*hp-nx*ofs, cy+ty*hp-ny*ofs];
+    segs.push({q:[A,B,C,D], color, red, rl:[r0, r1, [r1[0]-nx*w, r1[1]-ny*w], [r0[0]-nx*w, r0[1]-ny*w]]});
+  }
+  return segs;
+}
+function quad(c, q, color, a) {
+  c.globalAlpha = a; c.fillStyle = color; c.beginPath(); c.moveTo(...q[0]);
+  q.slice(1).forEach(p => c.lineTo(...p)); c.closePath(); c.fill(); c.globalAlpha = 1;
+}
+function arrow(c, x, y, left, on) {
+  c.globalAlpha = on ? 1 : .2; c.fillStyle = on ? '#2fe36a' : '#7a7a7a'; c.beginPath();
+  if (left) { c.moveTo(x+L.ARROW_W, y); c.lineTo(x, y+L.ARROW_H/2); c.lineTo(x+L.ARROW_W, y+L.ARROW_H); }
+  else      { c.moveTo(x, y); c.lineTo(x+L.ARROW_W, y+L.ARROW_H/2); c.lineTo(x, y+L.ARROW_H); }
+  c.fill(); c.globalAlpha = 1;
+}
+function render(t) {
+  const rpm = +$('rpm').value, spd = +$('spd').value, bst = +$('bst').value;
+  $('rpmv').textContent = rpm; $('spdv').textContent = spd; $('bstv').textContent = bst; $('ghv').textContent = $('gh').value;
+  const segs = geometry(), S = segs.length;
+  const lit = Math.min(S, Math.round(rpm*S/RPM_MAX)), shiftN = Math.floor(S*SHIFT/RPM_MAX);
+  const flash = Math.floor(t/80) % 2 === 0;
+  o.clearRect(0, 0, 480, 320);
+  segs.forEach(s => { if (s.red) quad(o, s.rl, '#ff2e2e', 1); });
+  segs.forEach((s, i) => {
+    const on = i < lit;
+    if (lit >= shiftN && on) quad(o, s.q, '#ff2e2e', flash ? 1 : .2);
+    else quad(o, s.q, s.color, on ? 1 : L.SWEEP_OFF_OPA);
+  });
+  const blink = Math.floor(t/350) % 2 === 0;
+  arrow(o, L.ARROW_L_X, L.ARROW_L_Y, true, $('tl').checked && blink);
+  arrow(o, L.ARROW_R_X, L.ARROW_R_Y, false, $('tr').checked && blink);
+  // boost arc
+  const cx = L.BOOST_X + L.BOOST_SIZE/2, cy = L.BOOST_Y + L.BOOST_SIZE/2, r = L.BOOST_SIZE/2 - L.BOOST_ARC_W/2;
+  const a0 = 135*Math.PI/180, span = 270*Math.PI/180, fv = (Math.max(-100, Math.min(200, bst)) + 100)/300;
+  o.lineCap = 'round'; o.lineWidth = L.BOOST_ARC_W;
+  o.strokeStyle = '#1d3550'; o.beginPath(); o.arc(cx, cy, r, a0, a0+span); o.stroke();
+  o.strokeStyle = bst > 160 ? '#ff2e2e' : '#3fb0ff'; o.beginPath(); o.arc(cx, cy, r, a0, a0+span*fv); o.stroke();
+  // Text: same placement rule as LVGL. A label box is line_height tall and the
+  // glyph baseline sits base_line px above its bottom (metrics from main/fonts/*.c).
+  const base = (f, top) => top + F[f].lh - F[f].bl;
+  o.textBaseline = 'alphabetic'; o.fillStyle = '#fff'; o.textAlign = 'center';
+  o.font = '40px BarlowEBI'; o.fillText((bst/100).toFixed(1), cx, base('value', cy - 6 - F.value.lh/2));
+  o.font = '24px BarlowEBI'; o.fillStyle = '#9fb4c8'; o.fillText('bar', cx, base('small', cy + 30 - F.small.lh/2));
+  // gear
+  o.textAlign = 'left'; o.fillStyle = '#fff';
+  o.font = '76px BarlowBI'; o.fillText('N', L.GEAR_X, base('gear', L.GEAR_Y));
+  // speed
+  o.textAlign = 'right'; o.font = '110px BarlowBI'; o.fillText(String(spd), L.SPEED_X + L.SPEED_W, base('speed', L.SPEED_Y));
+  o.font = '24px BarlowEBI'; o.fillText('km/h', L.UNIT_X + L.UNIT_W, base('small', L.UNIT_Y));
+  // compose: ghost + main, optional mirror
+  ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 480, 320);
+  if ($('mir').checked) { ctx.translate(480, 0); ctx.scale(-1, 1); }
+  const g = +$('gh').value;
+  if (g) { ctx.globalAlpha = .35; ctx.drawImage(off, 0, g); ctx.globalAlpha = 1; }
+  ctx.drawImage(off, 0, 0); ctx.restore();
+}
+function loop(t) {
+  if ($('anim').checked) {
+    const p = (t/1000) % 6; $('rpm').value = 1200 + Math.round((p % 3)/3*5800);
+    $('spd').value = Math.round(40 + p*12); $('bst').value = Math.round(-40 + (p % 3)/3*200);
+  }
+  render(t); requestAnimationFrame(loop);
+}
+const fontMetrics = ['speed', 'gear', 'value', 'small'].map(n =>
+  fetch(`../main/fonts/hud_font_${n}.c`, {cache: 'no-store'}).then(r => r.text()).then(t => {
+    F[n] = { lh: +t.match(/line_height = (\d+)/)[1], bl: +t.match(/base_line = (\d+)/)[1] };
+  }));
+Promise.all([fetch('../main/hud_layout.h', {cache: 'no-store'}).then(r => r.text()), ...fontMetrics]).then(([txt]) => {
+  parseLayout(txt); document.fonts.load('40px BarlowBI').then(() => requestAnimationFrame(loop));
+});
+</script>
+</body>
+</html>

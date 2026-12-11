@@ -1,0 +1,10 @@
+dependencies:
+  idf: ">=5.5.5"
+  waveshare/esp32_p4_wifi6_touch_lcd_3_5: "^2.0.3"
+  lvgl/lvgl: ">=9.4,<10"
+  # Wi-Fi through the ESP32-C6 co-processor (same versions as Waveshare's 04_wifistation)
+  espressif/esp_wifi_remote: "0.14.*"
+  espressif/esp_hosted: "1.4.*"
+  espressif/mdns: "^1.8"
+  # Camera through V4L2 with the ISP auto exposure / white balance (as Waveshare 09_video_lcd_display)
+  espressif/esp_video: "0.8.*"

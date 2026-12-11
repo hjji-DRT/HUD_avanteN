@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avante N HUD</title>
+<style>
+:root {
+  --bg: #f4f5f7; --card: #ffffff; --fg: #15181c; --muted: #667080; --line: #dde1e6;
+  --accent: #1f6feb; --ok: #1a8f4a; --warn: #c9372c; --input: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0e1013; --card: #171a1f; --fg: #e6e9ed; --muted: #8b95a3; --line: #2a2f37;
+          --accent: #4c8dff; --ok: #3ccf7a; --warn: #ff6b5e; --input: #0f1216; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font: 15px/1.5 -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+header { padding: 16px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+         border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 18px; margin: 0; }
+header .meta { color: var(--muted); font-size: 13px; }
+main { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+section h2 { font-size: 16px; margin: 0 0 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
+label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+label.check { display: flex; align-items: center; gap: 8px; color: var(--fg); font-size: 14px; }
+input, select { font: inherit; color: var(--fg); background: var(--input); border: 1px solid var(--line);
+                border-radius: 6px; padding: 7px 9px; width: 100%; }
+input[type=checkbox] { width: auto; }
+input[type=range] { padding: 0; }
+.hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+         border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+.savebar { position: sticky; bottom: 0; background: var(--card); border-top: 1px solid var(--line);
+           padding: 12px 16px; display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
+#msg { margin-right: auto; font-size: 14px; }
+.ok { color: var(--ok); } .err { color: var(--warn); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--ok); }
+progress { width: 100%; height: 10px; }
+pre { margin: 0; height: 320px; overflow: auto; background: var(--input); border: 1px solid var(--line);
+      border-radius: 6px; padding: 10px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+.tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Avante N HUD</h1>
+  <span class="meta" id="fw">-</span>
+  <span class="meta"><span class="dot" id="linkdot"></span> <span id="linktxt">OBD 연결 확인 중</span></span>
+</header>
+
+<main>
+  <section>
+    <h2>실시간</h2>
+    <div class="tiles">
+      <div class="tile"><div class="k">RPM</div><div class="v" id="v_rpm">-</div></div>
+      <div class="tile"><div class="k">속도 (km/h)</div><div class="v" id="v_speed">-</div></div>
+      <div class="tile"><div class="k">부스트 (bar)</div><div class="v" id="v_boost">-</div></div>
+      <div class="tile"><div class="k">MAP / 대기압 (kPa)</div><div class="v" id="v_map">-</div></div>
+      <div class="tile"><div class="k">방향지시등</div><div class="v" id="v_turn">-</div></div>
+      <div class="tile"><div class="k">밝기 기준 (센서 값)</div><div class="v" id="v_dim">-</div></div>
+      <div class="tile"><div class="k">가동 시간</div><div class="v" id="v_up">-</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>화면</h2>
+    <div class="grid">
+      <label>방향
+        <select name="orient" data-num>
+          <option value="0">직시형 (반전 없음)</option>
+          <option value="3">직시형, 거꾸로 장착 (180도 회전)</option>
+          <option value="1">앞유리 반사 (좌우 반전)</option>
+          <option value="2">앞유리 반사, 거꾸로 장착 (상하 반전)</option>
+        </select>
+      </label>
+      <label>RPM 눈금 최대<input type="number" name="rpm_max" min="3000" max="12000" step="100" data-num></label>
+      <label>레드존 시작 RPM<input type="number" name="rpm_redline" min="1000" max="12000" step="50" data-num></label>
+      <label>시프트 라이트 RPM<input type="number" name="rpm_shift" min="1000" max="12000" step="50" data-num></label>
+      <label>속도 보정 (%)<input type="number" name="speed_scale" min="80" max="120" data-num></label>
+      <label>부스트 단위
+        <select name="boost_psi" data-num><option value="0">bar</option><option value="1">psi</option></select>
+      </label>
+      <label>부스트 경고 (kPa, 게이지압)<input type="number" name="boost_warn_kpa" min="0" max="300" data-num></label>
+      <label>기어비 (1000 rpm 당 km/h, 쉼표로 구분)<input type="text" name="gear_ratios" placeholder="비우면 N 마크 표시"></label>
+    </div>
+    <p class="hint">화면 설정은 저장하면 바로 적용된다.</p>
+  </section>
+
+  <section>
+    <h2>밝기 (주간 / 야간)</h2>
+    <div class="grid">
+      <label>주간 밝기 <span data-show="bright_day"></span>
+        <input type="range" name="bright_day" min="5" max="100" step="5" data-num></label>
+      <label>야간 밝기 <span data-show="bright_night"></span>
+        <input type="range" name="bright_night" min="1" max="100" step="1" data-num></label>
+      <label>ECU 응답 없을 때 화면 끄기 (초, 0 = 끄지 않음)
+        <input type="number" name="screen_off_s" min="0" max="3600" data-num></label>
+      <label>꺼진 동안 ECU 확인 간격 (초)
+        <input type="number" name="sleep_probe_s" min="2" max="120" data-num></label>
+      <label>야간으로 바꾸는 기준
+        <select name="dim_source" data-num id="dim_source">
+          <option value="0">사용 안 함 (항상 주간 밝기)</option>
+          <option value="1">미등·전조등 켜짐</option>
+          <option value="2">차량 조도 센서 값</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="grid" data-dim="1" style="margin-top:12px">
+      <label>미등: 요청 ID<input type="text" name="lamp_req_id" data-hex></label>
+      <label>미등: 응답 ID<input type="text" name="lamp_rsp_id" data-hex></label>
+      <label>미등: DID<input type="text" name="lamp_did" data-hex></label>
+      <label>미등: 바이트 위치<input type="number" name="lamp_byte" min="0" max="60" data-num></label>
+      <label>미등: 비트 마스크<input type="text" name="lamp_mask" data-hex></label>
+    </div>
+
+    <div class="grid" data-dim="2" style="margin-top:12px">
+      <label>센서: 요청 ID<input type="text" name="sens_req_id" data-hex></label>
+      <label>센서: 응답 ID<input type="text" name="sens_rsp_id" data-hex></label>
+      <label>센서: DID<input type="text" name="sens_did" data-hex></label>
+      <label>센서: 바이트 위치<input type="number" name="sens_byte" min="0" max="60" data-num></label>
+      <label>센서: 값 크기
+        <select name="sens_len" data-num><option value="1">1 바이트</option><option value="2">2 바이트</option></select></label>
+      <label>센서: 값 방향
+        <select name="sens_invert" data-num><option value="0">클수록 밝음</option><option value="1">클수록 어두움</option></select></label>
+      <label>이 값을 넘어 어두워지면 야간<input type="number" name="sens_dark" min="0" max="65535" data-num></label>
+      <label>이 값을 넘어 밝아지면 주간<input type="number" name="sens_light" min="0" max="65535" data-num></label>
+    </div>
+    <p class="hint">시동을 꺼서 ECU 가 응답하지 않으면 정한 시간 뒤 화면을 끈다 (OBD 모드만). ECU 가 다시 응답하면 켜지고, 꺼진 화면을 터치하면 30초 동안 켜진다.
+      꺼진 동안은 차량 모듈을 깨우지 않도록 ECU 확인 요청을 정한 간격으로만 보낸다.</p>
+    <p class="hint">화면을 탭하면 지금 쓰는 쪽(주간 또는 야간) 밝기만 바뀐다. 전환은 약 1초에 걸쳐 부드럽게 바뀐다.
+      DID 는 DID 스캔 모드에서 라이트 스위치를 돌리거나 센서를 손으로 가리면서 찾는다.
+      센서 기준은 두 값 사이를 띄워 두어야 터널 입구 같은 곳에서 깜빡이지 않는다. 위 실시간 칸의 센서 값을 보며 정한다.</p>
+  </section>
+
+  <section>
+    <h2>방향지시등 (UDS 0x22)</h2>
+    <div class="grid">
+      <label class="check"><input type="checkbox" name="turn_enable"> 방향지시등 읽기 사용</label>
+      <label>요청 ID<input type="text" name="turn_req_id" data-hex></label>
+      <label>응답 ID<input type="text" name="turn_rsp_id" data-hex></label>
+      <label>DID<input type="text" name="turn_did" data-hex></label>
+      <label>좌: 바이트 위치<input type="number" name="turn_l_byte" min="0" max="60" data-num></label>
+      <label>좌: 비트 마스크<input type="text" name="turn_l_mask" data-hex></label>
+      <label>우: 바이트 위치<input type="number" name="turn_r_byte" min="0" max="60" data-num></label>
+      <label>우: 비트 마스크<input type="text" name="turn_r_mask" data-hex></label>
+      <label>꺼진 뒤 유지 시간 (ms)<input type="number" name="turn_hold_ms" min="100" max="3000" step="50" data-num></label>
+    </div>
+    <p class="hint">값은 DID 스캔 모드의 로그에서 찾는다. 16진수는 0x 를 붙여 입력한다.</p>
+  </section>
+
+  <section>
+    <h2>동작 모드 <span class="tag">저장 시 재시작</span></h2>
+    <div class="grid">
+      <label>모드
+        <select name="mode" data-num>
+          <option value="0">OBD (실사용)</option>
+          <option value="1">DEMO (가짜 데이터)</option>
+          <option value="2">SNIFF (CAN 수신 로그)</option>
+          <option value="3">DID SCAN (방향지시등 DID 찾기)</option>
+        </select>
+      </label>
+      <label>스캔 요청 ID<input type="text" name="scan_req_id" data-hex></label>
+      <label>스캔 응답 ID<input type="text" name="scan_rsp_id" data-hex></label>
+      <label>스캔 시작 DID<input type="text" name="scan_start" data-hex></label>
+      <label>스캔 끝 DID<input type="text" name="scan_end" data-hex></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>Wi-Fi <span class="tag">저장 시 재시작</span></h2>
+    <div class="grid">
+      <label>HUD 와이파이 이름<input type="text" name="ap_ssid" maxlength="32"></label>
+      <label>HUD 와이파이 비밀번호 <span id="ap_pass_state"></span>
+        <input type="password" name="ap_pass" maxlength="64" placeholder="바꿀 때만 입력 (8자 이상)" autocomplete="new-password"></label>
+      <label>함께 접속할 공유기·핫스팟 이름<input type="text" name="sta_ssid" maxlength="32" placeholder="비우면 사용 안 함"></label>
+      <label>공유기·핫스팟 비밀번호 <span id="sta_pass_state"></span>
+        <input type="password" name="sta_pass" maxlength="64" placeholder="바꿀 때만 입력" autocomplete="new-password"></label>
+      <label>접속 없을 때 Wi-Fi 끄기 (분, 0 = 항상 켬)<input type="number" name="wifi_off_min" min="0" max="600" data-num></label>
+    </div>
+    <p class="hint">HUD 와이파이에 접속한 뒤 http://192.168.4.1 또는 http://hud.local 로 연다. 공유기에 연결되면 그 IP 로도 열 수 있다 (<span id="sta_ip">미연결</span>).</p>
+  </section>
+
+  <section>
+    <h2>펌웨어 업데이트</h2>
+    <div class="row">
+      <input type="file" id="otafile" accept=".bin" style="flex:1; min-width:220px">
+      <button id="otabtn" class="primary">업로드</button>
+    </div>
+    <progress id="otaprog" value="0" max="100" hidden></progress>
+    <p class="hint">build/hud_avanten.bin 을 올린다. 새 펌웨어가 정상으로 시작하지 못하면 이전 펌웨어로 자동 복귀한다.</p>
+  </section>
+
+  <section>
+    <h2>로그</h2>
+    <div class="row" style="margin-bottom:8px">
+      <label class="check"><input type="checkbox" id="logrun" checked> 받기</label>
+      <label class="check"><input type="checkbox" id="logscroll" checked> 자동 스크롤</label>
+      <button id="logclear">지우기</button>
+      <button id="logsave">저장</button>
+      <button id="reboot" style="margin-left:auto">HUD 재시작</button>
+    </div>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<div class="savebar">
+  <span id="msg"></span>
+  <button id="reload">되돌리기</button>
+  <button id="save" class="primary">저장</button>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const fields = () => [...document.querySelectorAll('[name]')];
+let loaded = {};
+
+function msg(text, cls) { const m = $('#msg'); m.textContent = text; m.className = cls || ''; }
+const hex = v => '0x' + Number(v).toString(16).toUpperCase();
+
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  const t = await r.text();
+  let j = null; try { j = JSON.parse(t); } catch (e) {}
+  if (!r.ok) throw new Error((j && j.error) || r.statusText);
+  return j;
+}
+
+async function loadConfig() {
+  const c = await api('/api/config');
+  loaded = c;
+  for (const el of fields()) {
+    const k = el.name;
+    if (el.type === 'password') { el.value = ''; continue; }
+    if (!(k in c)) continue;
+    if (el.type === 'checkbox') el.checked = !!c[k];
+    else if (el.hasAttribute('data-hex')) el.value = hex(c[k]);
+    else el.value = c[k];
+  }
+  $('#ap_pass_state').textContent = c.ap_pass_set ? '(설정됨)' : '(없음)';
+  $('#sta_pass_state').textContent = c.sta_pass_set ? '(설정됨)' : '(없음)';
+  showRanges(); showDim();
+}
+
+function collect() {
+  const out = {};
+  for (const el of fields()) {
+    const k = el.name;
+    if (el.type === 'password') { if (el.value) out[k] = el.value; continue; }
+    if (el.type === 'checkbox') { out[k] = el.checked ? 1 : 0; continue; }
+    if (el.hasAttribute('data-hex')) {
+      const v = el.value.trim();
+      const n = /^0x/i.test(v) ? parseInt(v, 16) : parseInt(v, 10);
+      if (Number.isNaN(n)) throw new Error(k + ': 숫자가 아님');
+      out[k] = n; continue;
+    }
+    if (el.hasAttribute('data-num')) {
+      const n = Number(el.value);
+      if (el.value === '' || Number.isNaN(n)) throw new Error(k + ': 숫자가 아님');
+      out[k] = n; continue;
+    }
+    out[k] = el.value;
+  }
+  return out;
+}
+
+async function waitForRestart() {
+  msg('재시작 중... HUD 와이파이에 다시 접속되면 자동으로 새로 고친다.');
+  await new Promise(r => setTimeout(r, 4000));
+  for (let i = 0; i < 60; i++) {
+    try { await api('/api/info'); location.reload(); return; } catch (e) {}
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  msg('응답이 없다. 와이파이 이름이나 비밀번호를 바꿨다면 새 설정으로 다시 접속한다.', 'err');
+}
+
+$('#save').onclick = async () => {
+  let body;
+  try { body = collect(); } catch (e) { msg(e.message, 'err'); return; }
+  $('#save').disabled = true;
+  try {
+    const r = await api('/api/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+    if (r.reboot) { await waitForRestart(); return; }
+    await loadConfig();
+    msg('저장했다.', 'ok');
+  } catch (e) { msg('저장 실패: ' + e.message, 'err'); }
+  $('#save').disabled = false;
+};
+$('#reload').onclick = () => loadConfig().then(() => msg('저장된 값으로 되돌렸다.'));
+function showRanges() {
+  for (const sp of document.querySelectorAll('[data-show]'))
+    sp.textContent = document.querySelector(`[name=${sp.dataset.show}]`).value + '%';
+}
+function showDim() {
+  const v = $('#dim_source').value;
+  for (const g of document.querySelectorAll('[data-dim]')) g.hidden = g.dataset.dim !== v;
+}
+document.querySelectorAll('[data-show]').forEach(sp =>
+  document.querySelector(`[name=${sp.dataset.show}]`).addEventListener('input', showRanges));
+$('#dim_source').addEventListener('change', showDim);
+
+/* live data */
+async function live() {
+  try {
+    const s = await api('/api/live');
+    const has = v => v !== null && v >= 0;
+    $('#v_rpm').textContent = s.link && has(s.rpm) ? s.rpm : '-';
+    $('#v_speed').textContent = s.link && has(s.speed) ? s.speed : '-';
+    $('#v_boost').textContent = s.link && s.boost !== null ? (s.boost / 100).toFixed(2) : '-';
+    $('#v_map').textContent = s.map >= 0 ? `${s.map.toFixed(0)} / ${s.baro.toFixed(0)}` : '-';
+    $('#v_turn').textContent = (s.turn_l ? '◀ ' : '') + (s.turn_r ? '▶' : '') || '-';
+    $('#v_dim').textContent = s.screen_on === false ? '화면 꺼짐' : !s.night_known ? '주간 (기준 없음)'
+      : (s.night ? '야간' : '주간') + (s.light >= 0 ? ` (${s.light})` : '');
+    const t = s.uptime; $('#v_up').textContent = `${Math.floor(t/3600)}:${String(Math.floor(t/60)%60).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;
+    $('#linkdot').className = 'dot' + (s.link ? ' on' : '');
+    const modes = ['OBD', 'DEMO', 'SNIFF', 'DID SCAN'];
+    $('#linktxt').textContent = (s.link ? '데이터 수신 중' : 'ECU 응답 없음') + ' · ' + modes[s.mode];
+    $('#sta_ip').textContent = s.sta_ip || '미연결';
+  } catch (e) {
+    $('#linkdot').className = 'dot'; $('#linktxt').textContent = 'HUD 연결 끊김';
+  }
+}
+setInterval(live, 300);
+
+/* log */
+let logPos = 0, logText = '';
+async function pollLog() {
+  if ($('#logrun').checked) {
+    try {
+      const r = await fetch('/api/log?since=' + logPos, { cache: 'no-store' });
+      const next = Number(r.headers.get('X-Next'));
+      const t = await r.text();
+      if (t) {
+        logText = (logText + t).slice(-200000);
+        const pre = $('#log'); pre.textContent = logText;
+        if ($('#logscroll').checked) pre.scrollTop = pre.scrollHeight;
+      }
+      if (!Number.isNaN(next)) logPos = next;
+    } catch (e) {}
+  }
+  setTimeout(pollLog, 700);
+}
+$('#logclear').onclick = () => { logText = ''; $('#log').textContent = ''; };
+$('#logsave').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([logText], {type: 'text/plain'}));
+  a.download = 'hud-log-' + new Date().toISOString().replace(/[:.]/g, '-') + '.txt';
+  a.click();
+};
+$('#reboot').onclick = async () => {
+  if (!confirm('HUD 를 재시작할까?')) return;
+  try { await api('/api/reboot', { method: 'POST' }); } catch (e) {}
+  waitForRestart();
+};
+
+/* OTA */
+$('#otabtn').onclick = () => {
+  const f = $('#otafile').files[0];
+  if (!f) { msg('펌웨어 파일(.bin)을 고른다.', 'err'); return; }
+  const prog = $('#otaprog'); prog.hidden = false; prog.value = 0;
+  $('#otabtn').disabled = true;
+  const x = new XMLHttpRequest();
+  x.open('POST', '/api/ota');
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = e => { if (e.lengthComputable) prog.value = e.loaded * 100 / e.total; msg(`업로드 ${Math.round(prog.value)}%`); };
+  x.onload = () => {
+    $('#otabtn').disabled = false;
+    let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status === 200 && j.ok) { waitForRestart(); }
+    else msg('업데이트 실패: ' + (j.error || x.statusText), 'err');
+  };
+  x.onerror = () => { $('#otabtn').disabled = false; msg('업로드 중 연결이 끊겼다.', 'err'); };
+  x.send(f);
+};
+
+api('/api/info').then(i => $('#fw').textContent = `펌웨어 ${i.version} · ${i.partition} · 칩 ${i.chip_rev}`).catch(() => {});
+loadConfig().catch(e => msg('설정을 읽지 못했다: ' + e.message, 'err'));
+live(); pollLog();
+</script>
+</body>
+</html>

@@ -1,0 +1,180 @@
+menu "HUD Avante N"
+
+    comment "Values below are first-boot defaults. Change them later on the web page."
+
+    choice HUD_MODE
+        prompt "Operating mode"
+        default HUD_MODE_OBD
+        help
+            OBD      : Poll the ECU over OBD2 D-CAN and show data (normal use).
+            DEMO     : No CAN. Generate fake data to test the screen.
+            SNIFF    : Listen-only. Log every CAN frame on the serial port.
+            DID_SCAN : Scan UDS 0x22 DIDs on one module and log changed bytes.
+                       Use it to find the turn-signal DID.
+
+        config HUD_MODE_OBD
+            bool "OBD"
+        config HUD_MODE_DEMO
+            bool "DEMO"
+        config HUD_MODE_SNIFF
+            bool "SNIFF"
+        config HUD_MODE_DID_SCAN
+            bool "DID_SCAN"
+    endchoice
+
+    menu "Wi-Fi / web settings"
+        config HUD_WIFI_ENABLE
+            bool "Start Wi-Fi (ESP32-C6 via esp_hosted) and the web page"
+            default y
+        config HUD_AP_SSID
+            string "Access point name"
+            default "HUD-AvanteN"
+        config HUD_AP_PASSWORD
+            string "Access point password (8+ characters)"
+            default "avanten-hud"
+            help
+                Change it on the web page after the first connection.
+        config HUD_AP_CHANNEL
+            int "Access point channel"
+            default 6
+        config HUD_WIFI_OFF_MIN
+            int "Turn Wi-Fi off after N minutes with no client (0 = never)"
+            default 0
+    endmenu
+
+    menu "CAN / OBD"
+        config HUD_CAN_TX_GPIO
+            int "TWAI TX GPIO (to transceiver TXD)"
+            default 5
+        config HUD_CAN_RX_GPIO
+            int "TWAI RX GPIO (from transceiver RXD)"
+            default 4
+        config HUD_CAN_BITRATE
+            int "CAN bitrate"
+            default 500000
+        config HUD_ECM_REQ_ID
+            hex "ECM physical request ID"
+            default 0x7E0
+        config HUD_ECM_RSP_ID
+            hex "ECM response ID"
+            default 0x7E8
+        config HUD_OBD_TIMEOUT_MS
+            int "Response timeout (ms)"
+            default 80
+        config HUD_POLL_GAP_MS
+            int "Gap between poll cycles (ms)"
+            default 5
+    endmenu
+
+    menu "Deep sleep (ignition off)"
+        config HUD_DEEP_SLEEP
+            bool "Deep sleep while the ECU is silent"
+            default y
+            help
+                With no ECU answer for HUD_DEEP_SLEEP_AFTER_S, the HUD goes into deep sleep
+                (screen, Wi-Fi co-processor and CPU off). It wakes every HUD_DEEP_SLEEP_PROBE_S,
+                asks the ECU once and starts fully only if it answers. Touch cannot wake it
+                (the touch interrupt is not on an LP GPIO).
+        config HUD_DEEP_SLEEP_AFTER_S
+            int "Seconds without ECU answer before deep sleep"
+            depends on HUD_DEEP_SLEEP
+            default 120
+        config HUD_DEEP_SLEEP_COLD_S
+            int "After power-up: stay awake at least this long (web / OTA in the garage)"
+            depends on HUD_DEEP_SLEEP
+            default 300
+        config HUD_DEEP_SLEEP_PROBE_S
+            int "Wake-up interval to check the ECU (s)"
+            depends on HUD_DEEP_SLEEP
+            default 5
+    endmenu
+
+    menu "Turn signal (UDS 0x22, vehicle specific)"
+        config HUD_TURN_ENABLE
+            bool "Read turn signals with UDS ReadDataByIdentifier"
+            default y
+            help
+                The values below are NOT verified for the Avante N.
+                Find them with DID_SCAN mode first.
+        config HUD_TURN_REQ_ID
+            hex "Module request ID (BCM/IBU)"
+            default 0x7A6
+        config HUD_TURN_RSP_ID
+            hex "Module response ID"
+            default 0x7AE
+        config HUD_TURN_DID
+            hex "DID"
+            default 0xB303
+        config HUD_TURN_LEFT_BYTE
+            int "Left: data byte index (after DID)"
+            default 4
+        config HUD_TURN_LEFT_MASK
+            hex "Left: bit mask"
+            default 0x40
+        config HUD_TURN_RIGHT_BYTE
+            int "Right: data byte index (after DID)"
+            default 4
+        config HUD_TURN_RIGHT_MASK
+            hex "Right: bit mask"
+            default 0x80
+        config HUD_TURN_HOLD_MS
+            int "Keep arrow active after last ON sample (ms)"
+            default 800
+    endmenu
+
+    menu "DID scan"
+        config HUD_SCAN_REQ_ID
+            hex "Request ID"
+            default 0x7A0
+        config HUD_SCAN_RSP_ID
+            hex "Response ID"
+            default 0x7A8
+        config HUD_SCAN_DID_START
+            hex "First DID"
+            default 0xB000
+        config HUD_SCAN_DID_END
+            hex "Last DID"
+            default 0xB0FF
+    endmenu
+
+    menu "Display"
+        config HUD_RPM_MAX
+            int "RPM scale maximum"
+            default 7000
+        config HUD_RPM_REDLINE
+            int "Redline start (red underline)"
+            default 6250
+        config HUD_RPM_SHIFT
+            int "Shift light RPM (segments flash)"
+            default 6500
+        config HUD_SPEED_SCALE_PERCENT
+            int "Speed correction (%)"
+            default 100
+            help
+                OBD speed is often a little lower than the cluster.
+                Example: 103 shows 3% more.
+        config HUD_BOOST_PSI
+            bool "Show boost in psi (default: bar)"
+            default n
+        config HUD_BOOST_WARN_KPA
+            int "Boost warning level (kPa gauge)"
+            default 160
+        config HUD_GEAR_RATIOS
+            string "km/h per 1000 rpm for gears 1..n (comma separated)"
+            default ""
+            help
+                Empty: show the N mark. Filled: show an estimated gear.
+                Measure each gear on the road: speed * 1000 / rpm.
+                The serial log prints this value every second.
+        config HUD_LCD_SWAP_XY
+            bool "Panel swap XY (landscape)"
+            default y
+        config HUD_LCD_MIRROR_X
+            bool "Panel base mirror X"
+            default n
+        config HUD_LCD_MIRROR_Y
+            bool "Panel base mirror Y"
+            default n
+    endmenu
+
+endmenu
