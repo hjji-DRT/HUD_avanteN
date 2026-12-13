@@ -22,3 +22,9 @@ CONFIG_CAMERA_OV5647_MIPI_RAW10_1280x960_BINNING_45FPS=y
 # esp_video: ISP auto exposure / white balance, no DVP camera on this board
 CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
 # CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE is not set
+
+# LVGL objects use the system heap (internal RAM, then PSRAM). The built-in
+# 64 KB pool ran out once the RAW and BROWSE pages (about 300 labels) were added.
+# CONFIG_LV_USE_BUILTIN_MALLOC is not set
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
