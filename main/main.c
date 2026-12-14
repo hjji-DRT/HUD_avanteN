@@ -23,6 +23,7 @@
 #include "hud_ui.h"
 #include "camera.h"
 #include "obd.h"
+#include "sdlog.h"
 #include "vehicle_state.h"
 #include "weblog.h"
 #include "wifi_web.h"
@@ -285,6 +286,7 @@ void app_main(void)
     camera_start_task();
     obd_start();
     wifi_web_start();
+    sdlog_start();
     xTaskCreate(confirm_firmware_task, "fwok", 3072, NULL, 2, NULL);
 #if CONFIG_HUD_DEEP_SLEEP
     xTaskCreate(deep_sleep_task, "dsleep", 3072, (void *)(uintptr_t)!from_sleep, 2, NULL);

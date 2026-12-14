@@ -23,6 +23,7 @@
 #include "hud_ui.h"
 #include "obd.h"
 #include "camera.h"
+#include "sdlog.h"
 #include "vehicle_state.h"
 #include "weblog.h"
 #include "wifi_web.h"
@@ -224,6 +225,52 @@ static esp_err_t log_get(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Next", hdr);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, out);
+}
+
+/* SD log: state, current file and the list of log files. */
+static esp_err_t sdlog_get(httpd_req_t *req)
+{
+    cJSON *o = sdlog_info_json();
+    send_json(req, o);
+    cJSON_Delete(o);
+    return ESP_OK;
+}
+
+/* GET /api/sdfile?name=D0003.TXT[&from=bytes]: one log file, from an offset so a
+ * download can continue where the last one stopped. */
+static esp_err_t sdfile_get(httpd_req_t *req)
+{
+    char q[64], name[16], v[16], path[48];
+    long from = 0;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
+        httpd_query_key_value(q, "name", name, sizeof(name)) != ESP_OK ||
+        !sdlog_file_path(name, path, sizeof(path))) {
+        return send_error(req, "404 Not Found", "give name=Dnnnn.TXT of a file on the SD card");
+    }
+    if (httpd_query_key_value(q, "from", v, sizeof(v)) == ESP_OK) {
+        from = strtol(v, NULL, 10);
+    }
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        return send_error(req, "404 Not Found", "no such file");
+    }
+    if (from > 0) {
+        fseek(f, from, SEEK_SET);
+    }
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char *buf = malloc(4096);
+    esp_err_t err = buf ? ESP_OK : ESP_ERR_NO_MEM;
+    size_t n;
+    while (err == ESP_OK && (n = fread(buf, 1, 4096, f)) > 0) {
+        err = httpd_resp_send_chunk(req, buf, n);
+    }
+    fclose(f);
+    free(buf);
+    if (err == ESP_OK) {
+        httpd_resp_send_chunk(req, NULL, 0);
+    }
+    return err;
 }
 
 static esp_err_t reboot_post(httpd_req_t *req)
@@ -451,7 +498,7 @@ static esp_err_t diag_post(httpd_req_t *req)
 static void start_http(void)
 {
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
-    c.max_uri_handlers = 14;
+    c.max_uri_handlers = 16;
     c.stack_size = 8192;
     c.recv_wait_timeout = 15;
     c.send_wait_timeout = 15;
@@ -472,6 +519,8 @@ static void start_http(void)
         { .uri = "/api/reboot",  .method = HTTP_POST, .handler = reboot_post },
         { .uri = "/api/ota",     .method = HTTP_POST, .handler = ota_post },
         { .uri = "/api/diag",    .method = HTTP_POST, .handler = diag_post },
+        { .uri = "/api/sdlog",   .method = HTTP_GET,  .handler = sdlog_get },
+        { .uri = "/api/sdfile",  .method = HTTP_GET,  .handler = sdfile_get },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(srv, &uris[i]);

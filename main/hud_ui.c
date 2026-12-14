@@ -14,6 +14,7 @@
 #include "wifi_web.h"
 #include "camera.h"
 #include "cam_overlay.h"
+#include "sdlog.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 /* Settings as this task sees them: a copy refreshed when they change, so a save from
@@ -80,6 +81,8 @@ static lv_obj_t *s_cam_img;
 static lv_obj_t *s_cam_msg;
 static lv_image_dsc_t s_cam_dsc[2];
 static const uint8_t *s_cam_shown;
+static uint32_t  s_mark_until;    /* show "MARK n" until this tick */
+static int       s_mark_shown;
 static bool      s_gestured;      /* this touch was a swipe: do not also count it as a tap */
 
 typedef struct {
@@ -89,7 +92,6 @@ typedef struct {
     const char *fmt;
 } xitem_t;
 
-#define GEAR_MIN_KMH 17     /* the cluster shows the gear from here */
 
 static const xitem_t XITEMS[] = {
     /* left column */
@@ -416,7 +418,7 @@ static void parse_gear_ratios(void)
 }
 
 /* Nearest gear by km/h per 1000 rpm. 0 = unknown. */
-static int estimate_gear(int rpm, int speed)
+static __attribute__((unused)) int estimate_gear(int rpm, int speed)
 {
     if (s_gear_count == 0 || rpm < 900 || speed < 5) {
         return 0;
@@ -691,25 +693,34 @@ static void page_show(int page)
     }
 }
 
-/* Gear, as the cluster shows it. The ECU works the gear out from the gearbox input shaft
- * against the wheels, so it is only trusted from GEAR_MIN_KMH (the cluster also starts
- * there). Standing still, the neutral switch (when one is known) tells N from "in gear" ("-"). */
+/* Gear: the ECU value (ECM E011 byte 13, gearbox input shaft against the wheels).
+ * 1..6 = gear, 0 = N. A new value is shown only once it has held for GEAR_HOLD_MS, so
+ * the sweep while the lever is out of gear shows nothing instead of passing digits.
+ * No ECU value: nothing (no rpm/speed guess). */
+#define GEAR_HOLD_MS 300
 static void gear_text(const vehicle_state_t *s, char *buf, size_t n)
 {
-    const int gear = estimate_gear(s->rpm, s->speed_kmh);
-    const bool standing = s->speed_kmh >= 0 && s->speed_kmh < 3;
-    if (s->link_ok && s->gear_pos >= 1 && s->speed_kmh >= GEAR_MIN_KMH) {
-        snprintf(buf, n, "%d", s->gear_pos);
-    } else if (s->link_ok && standing && s->in_gear >= 0) {
-        snprintf(buf, n, "%s", s->in_gear ? "-" : "N");
-    } else if (s->link_ok && s->gear_pos >= 0) {
-        snprintf(buf, n, "%s", standing ? "N" : "-");
-    } else if (s_gear_count == 0) {
+    static int raw = -2, shown = -1;
+    static uint32_t since;
+    const int g = (s->link_ok && s->gear_pos >= 0 && s->gear_pos <= 6) ? s->gear_pos : -1;
+    const uint32_t now = lv_tick_get();
+    if (g != raw) {
+        raw = g;
+        since = now;
+    }
+    if (g < 0) {
+        shown = -1;
+    } else if (g != shown && now - since >= GEAR_HOLD_MS) {
+        shown = g;
+    } else if (g != shown) {
+        shown = -1;     /* changing: blank until it settles */
+    }
+    if (shown < 0) {
+        snprintf(buf, n, " ");
+    } else if (shown == 0) {
         snprintf(buf, n, "N");
-    } else if (gear > 0) {
-        snprintf(buf, n, "%d", gear);
     } else {
-        snprintf(buf, n, "%s", standing ? "N" : "-");
+        snprintf(buf, n, "%d", shown);
     }
 }
 
@@ -852,10 +863,50 @@ static void update_cb(lv_timer_t *t)
             return;
         }
     }
-    label_set(s_status, mode[0] ? mode : (s.link_ok ? "" : "NO OBD"));
+    char st[48], sd[16];
+    if (now < s_mark_until) {
+        snprintf(st, sizeof(st), "MARK %d", s_mark_shown);   /* double tap seen */
+    } else {
+        sdlog_status(sd, sizeof(sd));
+        const char *base = mode[0] ? mode : (s.link_ok ? "" : "NO OBD");
+        snprintf(st, sizeof(st), "%s%s%s", base, base[0] && sd[0] ? "  " : "", sd);
+    }
+    label_set(s_status, st);
 }
 
 /* --------------------------------------------------------------- touch */
+
+/* While the SD log runs, a double tap writes a mark into the log. The single-tap action
+ * (brightness) then waits TAP_WAIT_MS to see whether a second tap follows. Own timing,
+ * not LVGL's double click: that also needs both taps within 10 px. */
+#define TAP_WAIT_MS 400
+static lv_timer_t *s_tap_timer;
+
+static void tap_timer_cb(lv_timer_t *t)
+{
+    s_tap_timer = NULL;
+    app_on_tap();
+}
+
+static void tap_or_mark(void)
+{
+    if (s_tap_timer) {
+        lv_timer_delete(s_tap_timer);
+        s_tap_timer = NULL;
+        const int n = sdlog_mark();
+        if (n > 0) {
+            s_mark_shown = n;
+            s_mark_until = lv_tick_get() + 2000;
+        }
+        return;
+    }
+    if (!sdlog_active() || !app_screen_is_on()) {
+        app_on_tap();
+        return;
+    }
+    s_tap_timer = lv_timer_create(tap_timer_cb, TAP_WAIT_MS, NULL);
+    lv_timer_set_repeat_count(s_tap_timer, 1);
+}
 
 static void touch_cb(lv_event_t *e)
 {
@@ -872,7 +923,7 @@ static void touch_cb(lv_event_t *e)
                 lv_indev_get_point(lv_indev_active(), &pt);
                 browse_step(pt.x < HUD_W / 2 ? -1 : 1);
             } else {
-                app_on_tap();
+                tap_or_mark();
             }
         }
         break;
