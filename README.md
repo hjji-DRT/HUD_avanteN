@@ -1,201 +1,185 @@
 # HUD Avante N (CN7 N, 2022)
 
-OBD2 D-CAN으로 RPM, 속도, 부스트, 방향지시등을 읽어 앞유리에 반사하는 HUD.
+English | [한국어](README.ko.md)
 
-- 보드: Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (ST7796 320×480 SPI, FT6336 터치, C6 Wi-Fi 6/BLE)
-- 프레임워크: ESP-IDF 5.5.6 (`~/esp/esp-idf`), LVGL 9.6, Waveshare BSP `esp32_p4_wifi6_touch_lcd_3_5` 2.0.3
-  (Espressif LVGL 어댑터 0.8.0 이 LVGL 9.2 와 맞지 않아 9.4 이상을 쓴다)
-- 화면: 가로 480×320. 앞유리 반사용 좌우 반전은 패널 하드웨어 기능으로 처리함 (CPU 부담 없음)
+An ESP32-P4 OBD2 D-CAN multi-page telemetry display, rear camera monitor, and standalone microSD drive logger built for the **2022 Hyundai Avante N / Elantra N (CN7 N, 6-speed manual)**.
 
-## 1. 배선
+![Main HUD Preview](docs/hud_preview.png)
 
-| OBD2 핀 | 신호 | 연결 |
-|---|---|---|
-| 6 | CAN-H | 트랜시버 CANH |
-| 14 | CAN-L | 트랜시버 CANL |
-| 4, 5 | GND | 트랜시버 GND, 보드 GND, DC-DC GND |
-| 16 | +12 V (상시) | DC-DC 12→5 V → 보드 USB 5 V |
+- **Board**: Waveshare `ESP32-P4-WIFI6-Touch-LCD-3.5` (`ST7796` 480×320 SPI LCD, `FT6336` capacitive touch, onboard `ESP32-C6` Wi-Fi 6/BLE via `esp_hosted`, `OV5647` MIPI-CSI camera, microSD slot)
+- **Framework**: ESP-IDF 5.5.6 (`~/esp/esp-idf`), LVGL 9.6, Waveshare BSP `esp32_p4_wifi6_touch_lcd_3_5` 2.0.3
+- **CAN Safety**: Strictly **read-only** (`0x01`, `0x09`, `0x21`, `0x22` + ISO-TP flow control). Never writes, clears DTCs, resets ECUs, or switches diagnostic sessions.
 
-| 트랜시버 | ESP32-P4 |
-|---|---|
-| TXD (D) | GPIO 5 (`HUD_CAN_TX_GPIO`) |
-| RXD (R) | GPIO 4 (`HUD_CAN_RX_GPIO`) |
-| VCC | 3.3 V (SN65HVD230 계열) |
+> [!TIP]
+> **Direct-View Mounting Recommended**: This project was originally conceived as a windshield-reflection HUD (and still supports zero-CPU hardware LCD X/Y mirroring in settings). However, real-world daytime driving showed that the LCD panel's backlight is **too dim for clear windshield reflection under sunlight**. Mounting it as a **direct-view display (`orientation 0`, unmirrored)** on the dash is strongly recommended. Bold italic typography with a subtle drop shadow keeps numbers crisp at a glance.
 
-주의
-- 트랜시버는 3.3 V I/O 제품(SN65HVD230, TJA1051T/3 등)을 쓴다. 5 V 전용 TJA1050 은 RXD 가 5 V 라서 레벨 변환이 필요하다.
-- 시중 트랜시버 모듈 대부분에 120 Ω 종단 저항이 달려 있다. 차량 버스는 이미 종단되어 있으므로 이 저항을 떼어 낸다.
-- GPIO 4/5 는 보드 헤더에 나와 있는지 핀맵으로 확인한다. 다른 핀을 쓰면 menuconfig 에서 바꾼다.
-- OBD 16번은 시동을 꺼도 12 V 가 나온다. 펌웨어는 ECU 가 응답하지 않으면 화면을 끄지만, 보드(P4, C6, Wi-Fi)는 계속 전기를 쓴다. 오래 세워 두는 차라면 퓨즈 탭으로 ACC/IGN 전원을 받아 시동과 함께 보드 전원이 꺼지게 한다.
+> [!WARNING]
+> **Parking Battery Drain Notice (OBD2 Pin 16 Constant +12 V)**: OBD2 pin 16 stays live at +12 V when the engine is off. Although the firmware enters deep sleep after 120 s of ECU silence, its current 5-second periodic CAN wake-up probe keeps vehicle gateway/ECU modules from sleeping and **can drain the 12 V starter battery if left plugged in for 8+ hours**. Until passive wake detection is finalized, **unplug the OBD2 cable when parking for extended periods** or power the board from an ignition-switched (`ACC`/`IG`) fuse tap.
 
-## 2. 빌드
+---
+
+## Screen Previews
+
+| Page 1 — Main Gauges | Page 2 — Engine Telemetry (18 items) |
+| :---: | :---: |
+| ![Main HUD](docs/hud_preview.png) | ![Page 2 Telemetry](docs/page2_preview.png) |
+| **LAB — Extended PIDs, TPMS & Odometer** | **BROWSE — Live UDS Block Matrix** |
+| ![LAB Page](docs/page4_preview.png) | ![BROWSE Page](docs/browse_preview.png) |
+| **RAW — 610 Changing Bytes Watch (11 pages)** | **Rear Camera + PPA Telemetry Overlay** |
+| ![RAW Page](docs/raw_preview.png) | ![Camera Overlay](docs/cam_overlay_preview.png) |
+
+Unified top-left turn signal & light-switch indicator states (`OFF` / `AUTO` / Tail / Low Beam / High Beam):
+
+![Light Switch Slot States](docs/light_slot_preview.png)
+
+---
+
+## Key Features
+
+### 1. Multi-Page Display
+Swipe left/right or long-press anywhere on the touchscreen to cycle through pages:
+- **Page 1 (Main Gauges)**:
+  - **Curved Continuous RPM Bar**: 25-RPM resolution along a cubic Bezier curve with 1,000-RPM tick gaps, redline underline, and shift-light flashing; redraws only changed slices.
+  - **Split Vacuum / Boost Arc**: Separate blue vacuum and orange boost arcs (`bar` or `psi`) with configurable overboost warning color.
+  - **ECU Gear Indicator**: Displays `ECM 0x7E0` DID `E011` byte 13 (`N`, `1`–`6`) directly once stable for 300 ms (blanks cleanly during shift transitions; no noisy RPM/speed guessing).
+  - **Fixed-Pitch Speedometer**: 3 equal-width digit slots (`Barlow Black Italic`) so digits never jitter horizontally as speed changes.
+  - **Turn Signals & Light Switch**: Left/right indicators framing a single status slot (`OFF`, `AUTO`, tail, headlamp, high beam).
+- **Page 2 (Engine Telemetry)**: Two-column, 18-item live readout (`COOLANT`, `OIL`, `INTAKE`, `AMBIENT`, `CATALYST`, `TURBO T`, `BATTERY`, `FUEL`, `BOOST`, `RAIL`, `LOAD`, `THROTTLE`, `PEDAL`, `IGN ADV`, `AFR`, `AFR TGT`, `STFT`, `LTFT`).
+- **LAB Page**: Three-column diagnostic page displaying 37 items including odometer (`ODO km`), 4-wheel TPMS pressure/temperature (`TP 1..4`, `TT 1..4`), barometric pressure, fuel/O2 trims, and candidate manufacturer bytes.
+- **BROWSE Page**: Full live decimal byte matrix for 42 UDS data blocks across ECM (`0x7E0`), BCM (`0x7A0`), IBU (`0x7A6`), and Cluster (`0x7C6`) with live polling rate (`Hz`). Tap the left/right half of the screen to step backward/forward through blocks.
+- **RAW Pages (11 pages)**: Monitors ~610 known-changing bytes (`main/raw_items.h`). Unchanged bytes stay dim blue-gray, changed bytes turn white, and bytes modified within the last 1.5 s light up **yellow** for effortless signal reverse-engineering.
+- **Rear Camera Page**: Streams an `OV5647` MIPI-CSI camera (`1280×960` RAW10 → `esp_video` ISP auto-exposure & auto-white-balance → hardware **PPA** crop/scale/rotate to `480×320` RGB565) with a hardware **PPA alpha-blended 56 px bottom bar** (`km/h`, gear, `rpm`), written directly to the SPI LCD bypassing LVGL for high frame rate.
+
+### 2. Standalone microSD Drive Logger (`main/sdlog.c`)
+- Insert a FAT32 microSD card and the HUD automatically logs while the ECU is active—no laptop required.
+- Reads `/sdcard/SDLOG.CFG` (auto-creates a default config if missing; restricted to read-only diagnostic services `0x01`, `0x09`, `0x21`, `0x22`) and records one JSON Line every ~200 ms to `/sdcard/LOGS/Dnnnn.TXT`.
+- Flushes every 2 s (losing at most 2 s on sudden power cut) and closes the file 10 s after ignition off.
+- **Double-Tap Event Marker**: Double-tapping the screen while logging writes `{"t": ..., "mark": n}` into the log and flashes `MARK n` on the status line so you can tag moments on the road.
+- Download logs wirelessly via `GET /api/sdlog` (file list & status) and `GET /api/sdfile?name=D0001.TXT` (supports `&from=<byte_offset>` resume).
+
+### 3. Wi-Fi Web Console, Live UDS Query & Safe Rollback OTA
+- Runs an onboard SoftAP (`HUD-AvanteN`, default password `avanten-hud`) at `http://192.168.4.1` / `http://hud.local` and can simultaneously join a phone hotspot or garage Wi-Fi router (STA mode).
+- Configure orientation, RPM scale/redline/shift, speed scale factor, boost unit/warning, day/night brightness & auto-dimming, turn-signal UDS DIDs, and operating mode (`OBD`, `DEMO`, `SNIFF`, `DID_SCAN`) live from any browser.
+- **Dual-Slot OTA (`partitions.csv`)**: Upload `build/hud_avanten.bin` over Wi-Fi. Bootloader rollback is enabled—if a new image crashes or fails to confirm boot (`esp_ota_mark_app_valid_cancel_rollback`), the board automatically reverts to the previous working slot (verified on hardware).
+- **Live Read-Only Diagnostics (`POST /api/diag`)**: Query single PIDs/DIDs, DID lists, or UDS `0x22` ranges live over HTTP JSON without rebooting.
+
+---
+
+## Hardware Wiring
+
+| OBD2 Pin | Signal | Connection |
+| :---: | :--- | :--- |
+| **6** | `CAN-H` | CAN Transceiver `CANH` |
+| **14** | `CAN-L` | CAN Transceiver `CANL` |
+| **4, 5** | `GND` | Transceiver `GND`, Board `GND`, DC-DC `GND` |
+| **16** | `+12 V` (Constant) | 12 V → 5 V DC-DC Buck Converter → Board USB 5 V *(or use an `ACC`/`IG` fuse tap)* |
+
+| CAN Transceiver | ESP32-P4 |
+| :--- | :--- |
+| `TXD` (`D`) | `GPIO 5` (`HUD_CAN_TX_GPIO`) |
+| `RXD` (`R`) | `GPIO 4` (`HUD_CAN_RX_GPIO`) |
+| `VCC` | `3.3 V` (`SN65HVD230`, `TJA1051T/3`, etc.) |
+
+**Wiring Notes**:
+- Use a **3.3 V I/O** CAN transceiver (`SN65HVD230` or `TJA1051T/3`). 5 V-only transceivers (`TJA1050`) output 5 V on `RXD` and require level shifting.
+- Most breakout modules ship with a **120 Ω termination resistor** soldered onboard. **Remove it**—the vehicle's OBD2 bus is already terminated.
+
+---
+
+## Verified CN7 N (2022 Avante N / Elantra N 6MT) Data Map
+
+| Signal | Source (OBD2 / UDS `0x22`) | Conversion / Notes |
+| :--- | :--- | :--- |
+| **RPM** | Mode `01` PID `0x0C` | Polled ~25 Hz |
+| **Vehicle Speed** | Mode `01` PID `0x0D` | Adjustable via `HUD_SPEED_SCALE_PERCENT` to match cluster |
+| **Boost Pressure** | PID `0x87` (preferred) or `0x0B − 0x33` | `0x0B` saturates at 255 kPa (~1.5 bar gauge); auto-selects `0x87` when supported |
+| **Gear Position** | ECM `0x7E0/0x7E8` DID `E011` byte `13` | `0` = Neutral/Stopped, `1`–`6` = Gear (input-shaft/wheel ratio; held 300 ms) |
+| **Turn Signals** | IBU `0x7A6/0x7AE` DID `B303` byte `4` | `0x40` Left, `0x80` Right (stalk state; hazard button not reflected here) |
+| **Light Switch** | IBU `0x7A6/0x7AE` DID `B303` byte `4` | `0x08` OFF, `0x04` AUTO, `0x02` Tail, `0x01` Headlamp, `0x10` High Beam |
+| **Engine Oil Temp** | ECM `0x7E0/0x7E8` DID `E091` byte `123` | `raw − 40` (°C) (standard PID `0x5C` is unsupported on this ECU) |
+| **Turbo Temp (`TURBO T`)** | ECM `0x7E0/0x7E8` DID `E091` bytes `141–142` (LE) | `raw × 0.05` (°C) — slow-cooling turbine/component thermal model, not raw EGT |
+| **Coolant / Intake / Ambient / Cat / Batt** | Mode `01` PIDs `0x05`, `0x0F`, `0x46`, `0x3C`, `0x42` | Standard OBD2 scaling |
+| **Odometer** | Cluster `0x7C6/0x7CE` DID `B002` bytes `6–8` (BE) | Total distance in `km` (24-bit big-endian) |
+| **TPMS (4 Wheels)** | BCM `0x7A0/0x7A8` DID `C00B` (4 × 5 bytes from byte `4`) | Pressure = `raw / 5` (`psi`), Temp = `raw − 50` (°C) |
+
+---
+
+## Touch Controls
+
+| Gesture | Action |
+| :--- | :--- |
+| **Single Tap** | Cycles brightness for the active mode (Day: `40 → 70 → 100%`, Night: `5 → 10 → 20 → 35 → 50%`) |
+| **Double Tap** *(while SD logging)* | Inserts an event marker (`{"mark": n}`) into the current SD log and shows `MARK n` |
+| **Swipe Left / Right** | Switches to the next / previous page |
+| **Long Press** | Advances to the next page (or wakes a blanked screen) |
+| **Tap on Camera Page** | Cycles camera orientation (`0°` / `180°` / mirror / flip, saved in NVS) |
+| **Tap Left / Right Half on BROWSE Page** | Steps to the previous / next UDS block or byte slice |
+| **Tap Blanked Screen** | Wakes the display for 30 s |
+
+---
+
+## Build & Flash
 
 ```bash
+# 1. Generate LVGL C fonts from Barlow TTFs (requires Node.js; needed once)
 ./fonts/gen_fonts.sh
-```
 
-```bash
+# 2. Load ESP-IDF 5.5.6 environment
 . ~/esp/esp-idf/export.sh
-```
 
-```bash
+# 3. Set target and (optionally) customize defaults
 idf.py set-target esp32p4
-```
-
-```bash
 idf.py menuconfig
-```
 
-```bash
+# 4. First-time USB flash (required once for custom 2-slot OTA partition & rollback bootloader)
 idf.py -p /dev/cu.usbmodem* flash monitor
 ```
 
-- `gen_fonts.sh` 는 Barlow Black/ExtraBold Italic(SIL OFL)을 LVGL 폰트로 바꾼다. Node.js 가 필요하며 처음 한 번만 실행한다.
-- `export.sh` 는 새 터미널을 열 때마다 한 번 실행한다.
-- 설정은 menuconfig → `HUD Avante N` 메뉴에 있다. 하드웨어 값(CAN 핀, 속도)을 빼면 모두 처음 부팅할 때의 기본값이며, 이후에는 웹 페이지에서 바꾼다.
-- 기본 빌드는 ESP32-P4 칩 리비전 v3.1 이상용이다. 플래시할 때 esptool 이 출력하는 `Chip is ESP32-P4 (revision v1.x)` 처럼 v3 미만이면, menuconfig → Component config → Hardware Settings → Chip revision 에서 `Select ESP32-P4 revisions <3.0` 를 켜고 다시 빌드한다.
-- 롤백 기능 때문에 부트로더 설정이 바뀌었다. 이 버전을 처음 올릴 때는 USB 로 `idf.py flash` 를 한 번 해야 한다.
+- **Chip Revision Note**: Default config targets ESP32-P4 revision `v3.1+`. If `esptool` reports an earlier chip (e.g. `revision v1.x`), enable `Component config → Hardware Settings → Chip revision → Select ESP32-P4 revisions <3.0` in `idf.py menuconfig` and rebuild.
+- **Subsequent Updates**: Connect to `HUD-AvanteN` Wi-Fi (or shared hotspot), open `http://hud.local` (`http://192.168.4.1`), and upload `build/hud_avanten.bin`.
 
-## 3. Wi-Fi 웹 설정과 OTA 업데이트
+---
 
-첫 플래시만 USB 로 하고, 그다음부터는 노트북에서 Wi-Fi 로 설정하고 업데이트한다.
+## Desktop Tools (No Hardware Required)
 
-1. 노트북에서 와이파이 `HUD-AvanteN` (기본 비밀번호 `avanten-hud`)에 접속한다.
-2. 브라우저로 `http://192.168.4.1` 또는 `http://hud.local` 을 연다.
-3. 처음 접속하면 Wi-Fi 칸에서 HUD 와이파이 비밀번호를 바꾼다.
+- **Web Console Mock Server**:
+  ```bash
+  python3 tools/mock_server.py
+  # Open http://127.0.0.1:8766 (serves main/web/index.html with simulated vehicle data)
+  ```
+- **Layout Preview**:
+  ```bash
+  python3 -m http.server 8765
+  # Open http://localhost:8765/tools/preview.html
+  ```
+- **In-Car Diagnostic & Capture Scripts (`tools/drive/`)**:
+  - `drivecap.py`, `fastcap.py` (`--gear`), `modscan.py` (`--sniff`), `pedaltest.py`, `pidmulti.py` — talk to `http://hud.local` (override with `HUD=http://<ip>`) over `/api/diag`.
 
-| 웹 페이지 항목 | 내용 |
-|---|---|
-| 실시간 | RPM, 속도, 부스트, MAP/대기압, 방향지시등, ECU 응답 여부 |
-| 화면 | 방향, RPM 눈금·레드존·시프트, 속도 보정, 부스트 단위·경고, 기어비. 저장하면 바로 적용 |
-| 밝기 | 주간·야간 밝기, 야간 전환 기준(사용 안 함 / 미등·전조등 / 차량 조도 센서), 시동 꺼짐 시 화면 끄기 |
-| 방향지시등 | 모듈 ID, DID, 바이트·비트 위치 |
-| 동작 모드 | OBD / DEMO / SNIFF / DID SCAN. 저장하면 재시작 |
-| Wi-Fi | HUD 와이파이 이름·비밀번호, 함께 접속할 공유기·핫스팟, 자동 꺼짐 |
-| 펌웨어 업데이트 | `build/hud_avanten.bin` 업로드. 새 펌웨어가 정상 시작하지 못하면 이전 펌웨어로 자동 복귀 |
-| 로그 | SNIFF, DID SCAN 결과를 포함한 시리얼 로그를 실시간으로 보고 파일로 저장 |
+---
 
-- 공유기나 휴대폰 핫스팟을 설정하면 HUD 가 거기에도 접속한다. 그 IP 는 웹 페이지와 로그에 나온다.
-- 부팅 후 30초 동안 화면 아래에 와이파이 이름을 표시한다.
-- 업로드한 파일이 이 프로젝트 펌웨어가 아니거나, 칩 리비전이 맞지 않으면 거부한다.
-- Wi-Fi 는 보드의 ESP32-C6 가 esp_hosted(1.4) 로 담당한다. Waveshare 예제와 같은 기본 핀(SDIO CLK 18, CMD 19, D0~D3 14~17, 리셋 54)을 쓴다. 웹 페이지가 안 열리고 로그에 `esp_wifi_init failed` 가 나오면 C6 펌웨어 버전을 확인한다.
+## Project Structure
 
-웹 페이지는 보드 없이도 고칠 수 있다.
+| Path | Description |
+| :--- | :--- |
+| `main/main.c` | Display bring-up, orientation, smooth day/night brightness, screen blanking & deep sleep |
+| `main/obd.c` | TWAI CAN driver, ISO-TP, Mode 01 & UDS `0x22` polling, `/api/diag`, `DEMO`/`SNIFF`/`DID_SCAN` |
+| `main/hud_ui.c` | Multi-page LVGL UI (Main HUD, Page 2 Telemetry, LAB, BROWSE, RAW, touch gestures) |
+| `main/rpm_sweep.c` | Incremental Bezier-curve RPM bar renderer |
+| `main/camera.c` | `OV5647` MIPI-CSI V4L2/ISP capture, PPA crop/scale/rotate, direct SPI LCD streaming |
+| `main/cam_overlay.c` | 56 px speed/gear/RPM bottom band blended via ESP32-P4 hardware PPA |
+| `main/sdlog.c` | Standalone microSD JSONL drive logger (`SDLOG.CFG`, touch marks, HTTP download) |
+| `main/config.c` | Thread-safe configuration store (NVS persistence, JSON serialization, validation) |
+| `main/wifi_web.c` | ESP32-C6 `esp_hosted` Wi-Fi (AP+STA), HTTP API server, rollback-safe OTA |
+| `main/web/index.html` | Embedded single-page web configuration & live diagnostic UI |
+| `main/raw_items.h` | Auto-generated watch list of 42 UDS blocks and ~610 changing bytes |
+| `components/espressif__esp_video/` | Patched `esp_video` component for ESP-IDF 5.5.6 ISP pipeline |
+| `tools/` | Mock web server, HTML layout preview, UDS raw-item generator, and laptop capture scripts |
+| [`docs/WORKLOG.md`](docs/WORKLOG.md) | Detailed chronological engineering & in-car testing log (in Korean) |
 
-```bash
-python3 tools/mock_server.py
-```
+---
 
-`http://127.0.0.1:8766` 에서 가짜 데이터로 동작한다. 페이지 원본은 `main/web/index.html` 이다.
+## License
 
-## 4. 동작 모드
-
-| 모드 | 용도 |
-|---|---|
-| DEMO | CAN 없이 가짜 데이터로 화면만 확인 |
-| OBD | 실사용. ECM 에 Mode 01 요청 (RPM, 속도, MAP, 대기압) |
-| SNIFF | 수신 전용. 버스의 모든 프레임을 시리얼로 출력 |
-| DID_SCAN | 지정 모듈의 UDS 0x22 DID 를 훑은 뒤, 값이 바뀌는 바이트를 출력 |
-
-처음에는 DEMO 로 화면을 맞추고, 차에서는 SNIFF → OBD 순서로 확인한다. 모드는 웹 페이지에서 바꾼다. menuconfig 값은 처음 부팅할 때의 기본값이다.
-
-## 5. 데이터 출처
-
-| 항목 | 방법 | 비고 |
-|---|---|---|
-| RPM | PID 0x0C | 약 25회/초 |
-| 속도 | PID 0x0D | 계기판보다 조금 낮게 나오면 `HUD_SPEED_SCALE_PERCENT` 로 보정 |
-| 부스트 | PID 0x87 (지원 시) 또는 0x0B − PID 0x33 | 0x0B 는 255 kPa(약 1.5 bar 게이지)에서 막힌다. 시작할 때 지원 PID 를 확인해 0x87 을 우선 쓴다 |
-| 방향지시등 | UDS 0x22, 모듈 0x7A6/0x7AE, DID B303 byte 4 (B301 도 같은 값이지만 가끔 0x80 이 잘못 켜졌다) | 0x40 왼쪽, 0x80 오른쪽. 레버 위치라서 깜빡이지 않고 계속 켜져 있다. 비상등은 여기에 나오지 않는다 (CN7 N 에서 확인) |
-| 라이트 스위치 | 같은 바이트 | 0x08 OFF, 0x04 AUTO, 0x02 미등, 0x01 전조등, 0x10 하이빔. AUTO 위치에서는 실제 점등 여부를 알 수 없다 |
-| 조도 센서 | 미확인 | 아직 DID 를 찾지 못했다 |
-| 온도·전압 | PID 0x05 냉각수, 0x0F 흡기, 0x46 외기, 0x3C 촉매(계산값), 0x42 전압 | 오일 온도(0x5C)와 배기 온도(0x78)는 이 ECU 가 지원하지 않는다. 오일 온도는 ECM E091 바이트 123(−40)에서 읽는다. 2페이지의 TURBO T 는 E091 바이트 141–142(×0.05)로, 배기가스 온도가 아니라 천천히 식는 부품 온도 모델(터빈 하우징 추정)이다 |
-| 기어 | rpm/속도 비율로 추정 | `HUD_GEAR_RATIOS` 가 비어 있으면 N 마크를 표시 |
-
-이 펌웨어는 읽기 요청(0x01, 0x22)과 ISO-TP 흐름 제어만 보낸다. ECU 에 쓰기, 리셋, 진단 세션 변경은 하지 않는다.
-
-### 방향지시등 DID 찾기
-
-1. 웹 페이지 동작 모드에서 `DID SCAN` 을 고르고 요청/응답 ID(기본 0x770/0x778)와 DID 범위를 정한다.
-2. 시동(또는 ACC)을 켜고 웹 페이지의 로그를 연다.
-3. 스캔이 끝나면 좌/우 방향지시등 레버를 번갈아 조작한다.
-4. `DID xxxx byte n: .. -> .. (changed bits ..)` 줄에서 좌/우에 따라 바뀌는 바이트와 비트를 찾는다.
-5. 그 값을 웹 페이지의 방향지시등 칸에 넣고 사용을 켠 뒤 OBD 모드로 되돌린다.
-
-CN7 N 에서는 위 표의 값을 이미 찾아 기본값으로 넣었다. 다른 신호를 찾을 때 참고할 응답 모듈: 0x7A0 BCM (B001–B013, BA07, BF01, BF02), 0x7A6 (B301–B303), 0x7C6 계기판 (B001, B008), 0x7E0 ECM (E001–E0F2 제조사 데이터 블록). 0x770, 0x7A3 은 식별 정보(F190)에만 답한다.
-
-웹 API `POST /api/diag` 로 재부팅 없이 노트북에서 직접 조회할 수도 있다. 읽기 서비스(01, 09, 21, 22)만 보낸다.
-
-```
-{"req":1958,"rsp":1966,"data":"22B301"}            한 번 요청
-{"req":1952,"rsp":1960,"from":45056,"to":45311}    22 xxxx 범위 스캔 (최대 1024개)
-{"req":2016,"rsp":2024,"dids":[57345,57346]}       여러 DID 를 한 번에
-```
-
-기어 위치 센서 값은 정지 상태에서 ECM 데이터 블록에 나타나지 않았다. 차도 10 km/h 이상에서만 단수를 표시하므로, 주행 중 기록으로 다시 찾아볼 예정이다.
-
-### 야간 밝기 전환
-
-웹 페이지 밝기 칸에서 주간·야간 밝기와 전환 기준을 정한다. 전환은 약 1초에 걸쳐 부드럽게 바뀐다. 기준 신호를 아직 못 받으면 주간 밝기를 쓴다.
-
-- 미등·전조등: DID 스캔 중에 라이트 스위치를 OFF → 미등 → 전조등으로 돌리며 바뀌는 비트를 찾는다.
-- 조도 센서: 센서(대시보드 앞쪽)를 손으로 가렸다 떼며 바뀌는 바이트를 찾는다. 값은 두 개를 정한다. 어두워져 '야간' 값을 넘으면 야간, 밝아져 '주간' 값을 넘으면 주간으로 바꾼다. 두 값 사이를 띄워 두면 터널 입구나 가로등 아래에서 깜빡이지 않는다. 실시간 칸에 센서 값이 나오므로 보면서 정한다.
-- 라이트 스위치 값(0x7A6 B303 byte 4, 마스크 0x03)은 기본값으로 들어 있다. 스위치를 AUTO 에 두고 다니면 야간으로 바뀌지 않으므로, 그때는 수동으로 두거나 조도 센서 값을 찾아야 한다.
-
-### 기어 비율 맞추기
-
-OBD 모드에서 각 단으로 일정하게 달리면 로그에 `km/h per 1000 rpm = xx.x` 가 1초마다 나온다. 1단부터 차례로 웹 페이지 기어비 칸에 쉼표로 넣는다 (예: `8.1,13.0,18.6,24.0,29.5,35.2`).
-
-## 6. 터치 조작
-
-| 동작 | 기능 |
-|---|---|
-| 짧게 탭 | 지금 쓰는 쪽 밝기만 바꾼다. 주간 40 → 70 → 100 %, 야간 5 → 10 → 20 → 35 → 50 % |
-| 길게 누름 | 꺼진 화면을 켜는 것 외에는 동작 없음. 손에 쥐고 돌리다 방향이 바뀌는 일이 있어 뺐다. 화면 방향은 웹 페이지 '화면' 칸에서 정한다 (0 직시형, 1 좌우 반전(앞유리 반사), 2 상하 반전, 3 둘 다) |
-| 꺼진 화면 터치 | 30초 동안 켠다 (밝기·방향은 바꾸지 않음) |
-
-### 시동 꺼짐 시 화면 끄기
-
-OBD 모드에서 ECU 가 정한 시간(기본 60초) 동안 응답하지 않으면 백라이트와 패널을 끈다. 잔상 예방과 전력 절약을 겸한다. ECU 가 다시 응답하면 서서히 켜진다. 꺼진 동안에는 차량 모듈을 깨우지 않도록 ECU 확인 요청을 10초(설정 가능)에 한 번만 보낸다. 전원을 켠 직후에는 차가 없어도 정한 시간 동안 화면이 켜져 있다. DEMO, SNIFF, DID SCAN 모드에서는 끄지 않는다.
-
-### 딥 슬립 (IG OFF)
-
-OBD 모드에서 ECU 가 120초 동안 응답하지 않으면 딥 슬립에 들어간다. 이때 화면, Wi-Fi 칩(C6), CPU 가 모두 꺼진다. 잠든 동안 CAN TX 핀은 High(리세시브)로 고정되어 차량 버스를 건드리지 않는다. 5초마다 깨어나 ECU 에 한 번 묻고, 응답이 있을 때만 화면과 Wi-Fi 를 켠다. 응답이 없으면 바로 다시 잠든다.
-
-- 터치로는 깨울 수 없다. 터치 INT(GPIO50)는 딥 슬립 깨우기가 되는 LP 핀이 아니다.
-- 전원을 새로 넣은 뒤 5분 동안은 잠들지 않는다. 주차 중에 웹 설정이나 OTA 를 하려면 OBD 케이블을 뽑았다 꽂으면 된다.
-- 시간 설정은 `menuconfig` → HUD → Deep sleep 에서 바꾼다.
-
-설정은 NVS 에 저장되어 재부팅 후에도 유지된다. 방향과 밝기는 웹 페이지에서도 바꿀 수 있다.
-
-## 7. 화면 미리보기 (PC)
-
-`tools/preview.html` 은 `main/hud_layout.h` 의 좌표를 읽어 같은 배치를 그린다. 이중 반사(고스트) 오프셋, 반전, 애니메이션을 켜고 끌 수 있다.
-
-```bash
-python3 -m http.server 8765
-```
-
-브라우저에서 `http://localhost:8765/tools/preview.html` 을 연다. 배치를 바꿀 때는 `hud_layout.h` 만 고치면 미리보기와 펌웨어가 같이 바뀐다.
-
-## 8. 파일 구성
-
-| 파일 | 내용 |
-|---|---|
-| `main/main.c` | 디스플레이 시작, 방향·밝기, 터치 동작 |
-| `main/obd.c` | TWAI, ISO-TP, PID 폴링, DEMO/SNIFF/DID_SCAN |
-| `main/hud_ui.c` | LVGL 화면 (화살표, 부스트 게이지, 기어, 속도) |
-| `main/rpm_sweep.c` | 휘어진 RPM 세그먼트 바 (바뀐 칸만 다시 그림) |
-| `main/hud_layout.h` | 화면 좌표 (미리보기와 공유) |
-| `main/config.c` | 설정 (NVS 저장, 웹용 JSON, 값 검사) |
-| `main/wifi_web.c` | Wi-Fi, 웹 서버, OTA |
-| `main/weblog.c` | 웹에서 보는 로그 버퍼 |
-| `main/web/index.html` | 웹 설정 페이지 (펌웨어에 내장) |
-| `tools/mock_server.py` | 보드 없이 웹 페이지를 띄우는 가짜 서버 |
-| `partitions.csv` | OTA 2슬롯 |
-| `fonts/` | Barlow 원본과 폰트 생성 스크립트 |
-
-## 9. 다음 단계
-
-- 시동이 꺼진 동안 보드 전체 절전 (Wi-Fi·CPU 끄기) 또는 ACC 전원 배선
-- 실차 확인 후 PID 0x87 지원 여부, 응답 속도, 방향지시등 DID 확정
+Released under the [MIT License](LICENSE).
+- Bundled Barlow fonts (`fonts/src/`) are licensed under the [SIL Open Font License 1.1](fonts/src/OFL.txt).
+- Patched `esp_video` component (`components/espressif__esp_video/`) is licensed under the [Apache License 2.0](components/espressif__esp_video/LICENSE).

@@ -64,9 +64,13 @@ function geometry() {
   const N = 256, px = [], py = [], len = [0];
   for (let i = 0; i <= N; i++) { const [x,y] = bez(i/N); px.push(x); py.push(y);
     if (i) len.push(len[i-1] + Math.hypot(x-px[i-1], y-py[i-1])); }
-  const S = L.SWEEP_SEGS, pitch = len[N]/S, half = (pitch - 4)/2, segs = [];
+  const S = RPM_MAX / 25, total = len[N], segs = [];
   for (let s = 0, k = 1; s < S; s++) {
-    const at = (s+.5)*pitch; while (k < N && len[k] < at) k++;
+    const r0 = s * 25, r1 = (s + 1) * 25;
+    let a0 = (r0 / RPM_MAX) * total + (r0 > 0 && r0 % 1000 === 0 ? 2.5 : 0);
+    let a1 = (r1 / RPM_MAX) * total - (r1 < RPM_MAX && r1 % 1000 === 0 ? 2.5 : 0);
+    const at = (a0 + a1) / 2, half = (a1 - a0) / 2;
+    while (k < N && len[k] < at) k++;
     const f = (at-len[k-1])/(len[k]-len[k-1]);
     const cx = px[k-1]+(px[k]-px[k-1])*f, cy = py[k-1]+(py[k]-py[k-1])*f;
     let tx = px[k]-px[k-1], ty = py[k]-py[k-1]; const tl = Math.hypot(tx,ty); tx/=tl; ty/=tl;
@@ -77,7 +81,7 @@ function geometry() {
     const segRpm = (s+1)*RPM_MAX/S, fr = segRpm/RPM_MAX, red = segRpm > REDLINE;
     const color = red ? '#ff2e2e' : fr > .55 ? mix(0xFFB21E, 0xFF5A1E, (fr-.55)/(REDLINE/RPM_MAX-.55))
                                              : mix(0x2F8CFF, 0xB4F0FF, fr/.55);
-    const hp = pitch/2, ofs = L.SWEEP_RED_OFFSET, w = L.SWEEP_RED_WIDTH;
+    const hp = (total / S) / 2, ofs = L.SWEEP_RED_OFFSET, w = L.SWEEP_RED_WIDTH;
     const r0 = [cx-tx*hp-nx*ofs, cy-ty*hp-ny*ofs], r1 = [cx+tx*hp-nx*ofs, cy+ty*hp-ny*ofs];
     segs.push({q:[A,B,C,D], color, red, rl:[r0, r1, [r1[0]-nx*w, r1[1]-ny*w], [r0[0]-nx*w, r0[1]-ny*w]]});
   }
