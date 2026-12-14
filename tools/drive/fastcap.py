@@ -25,7 +25,7 @@ for 5 s; then lever to N with the clutch DOWN and roll for 5 s; say the times al
 """
 import json, os, sys, time, urllib.request
 
-HUD = os.environ.get("HUD", "http://10.208.247.183")
+HUD = os.environ.get("HUD", "http://hud.local")   # or HUD=http://<IP the hotspot gave the HUD>
 HERE = os.path.dirname(os.path.abspath(__file__))
 ECM_DIDS = json.load(open(os.path.join(HERE, "e0_dids.json")))
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]

@@ -16,7 +16,7 @@ the firmware (step 2), made only if the combined sets come back "ok".
 """
 import json, os, statistics, sys, time, urllib.request
 
-HUD = os.environ.get("HUD", "http://10.208.247.183")
+HUD = os.environ.get("HUD", "http://hud.local")   # or HUD=http://<IP the hotspot gave the HUD>
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPEATS = int(sys.argv[1]) if len(sys.argv) > 1 else 5
 OUT = os.path.join(HERE, "..", "..", "logs", time.strftime("pidmulti_%Y%m%d_%H%M.json"))

@@ -17,7 +17,7 @@ in the other position(s).
 """
 import json, os, sys, time, urllib.request
 
-HUD = os.environ.get("HUD", "http://10.208.247.183")
+HUD = os.environ.get("HUD", "http://hud.local")   # or HUD=http://<IP the hotspot gave the HUD>
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "logs", time.strftime("pedaltest_%Y%m%d_%H%M.json"))
 SAMPLES = 3                     # full reads per held position

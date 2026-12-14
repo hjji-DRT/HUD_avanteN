@@ -16,7 +16,7 @@ Read-only: service 22 only (the HUD's /api/diag refuses anything else). Stops if
 """
 import json, os, sys, time, urllib.request
 
-HUD = os.environ.get("HUD", "http://10.208.247.183")
+HUD = os.environ.get("HUD", "http://hud.local")   # or HUD=http://<IP the hotspot gave the HUD>
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "logs", time.strftime("modscan_%Y%m%d_%H%M.json"))
 

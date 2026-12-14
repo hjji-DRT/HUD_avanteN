@@ -7,7 +7,7 @@ Read-only: uses the HUD's /api/diag (service 0x22 only).
 """
 import json, os, sys, time, urllib.request
 
-HUD = os.environ.get("HUD", "http://10.208.247.183")
+HUD = os.environ.get("HUD", "http://hud.local")   # or HUD=http://<IP the hotspot gave the HUD>
 HERE = os.path.dirname(os.path.abspath(__file__))
 ECM_DIDS = json.load(open(os.path.join(HERE, "e0_dids.json")))
 CLUSTER = [0xB001, 0xB008]          # 0x7C6: the cluster shows the gear above 10 km/h
