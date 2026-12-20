@@ -186,7 +186,6 @@ static int isotp_recv(uint32_t req_id, uint32_t rsp_id, uint8_t *out, int out_ma
         if (m.id != rsp_id || m.len < 2) {
             continue;
         }
-        s_last_rx_ms = now_ms();
 
         switch (m.d[0] >> 4) {
         case 0: { /* single frame */
@@ -254,6 +253,12 @@ static int diag_request_unlocked(uint32_t req_id, uint32_t rsp_id, const uint8_t
         int n = isotp_recv(req_id, rsp_id, rsp, rsp_max, timeout_ms);
         if (n >= 3 && rsp[0] == 0x7F && rsp[2] == 0x78) {
             continue;
+        }
+        /* The link counts as up only on a real (positive) answer. A half-awake ECU after
+         * ignition off can keep sending negative or "pending" replies; counting those kept
+         * the HUD polling, and the car awake, for 7 hours (SD logs D0009, D0013). */
+        if (n >= 1 && rsp[0] == (uint8_t)(req[0] + 0x40)) {
+            s_last_rx_ms = now_ms();
         }
         return n;
     }
@@ -440,6 +445,7 @@ static void poll_turn(void)
 
 /* Day/night for the display brightness. Lamp: one bit. Sensor: a value with two
  * thresholds, so it does not flicker around a single switching point. */
+#define SENS_HOLD_MS 3000
 static void poll_dimming(void)
 {
     static bool night;
@@ -460,11 +466,18 @@ static void poll_dimming(void)
             int v = c->sens_len == 2 ? (p[0] << 8) | p[1] : p[0];
             bool dark = c->sens_invert ? v >= c->sens_dark : v <= c->sens_dark;
             bool light = c->sens_invert ? v <= c->sens_light : v >= c->sens_light;
-            if (dark) {
-                night = true;
-            } else if (light) {
-                night = false;
-            }   /* between the thresholds: keep the last state */
+            /* Switch only after the new state has held SENS_HOLD_MS: a bridge or a tree
+             * shadow does not dim the screen, a tunnel does. The first reading sets it at once. */
+            static bool known;
+            static int64_t want_since;
+            const bool want = dark ? true : (light ? false : night);
+            if (!known || want == night) {
+                night = want;
+                known = true;
+                want_since = now_ms();
+            } else if (now_ms() - want_since >= SENS_HOLD_MS) {
+                night = want;
+            }
             vs_set_night(true, night, v);
         }
     }

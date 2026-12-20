@@ -23,6 +23,7 @@
 #include "obd.h"
 #include "sdlog.h"
 #include "vehicle_state.h"
+#include "weblog.h"
 
 static const char *TAG = "sdlog";
 
@@ -217,8 +218,8 @@ static FILE *open_new_file(void)
         return NULL;
     }
     setvbuf(f, NULL, _IOFBF, 16 * 1024);
-    fprintf(f, "{\"start\":1,\"file\":\"%s\",\"t\":%lld,\"period_ms\":%d,\"items\":[",
-            s_file, (long long)now_ms(), s_period_ms);
+    fprintf(f, "{\"start\":1,\"file\":\"%s\",\"t\":%lld,\"reset\":\"%s\",\"period_ms\":%d,\"items\":[",
+            s_file, (long long)now_ms(), weblog_reset_reason(), s_period_ms);
     for (int i = 0; i < s_nitems; i++) {
         fprintf(f, "%s\"%s\"", i ? "," : "", s_items[i].key);
     }
@@ -236,6 +237,24 @@ static void close_file(FILE *f)
     fsync(fileno(f));
     fclose(f);
     ESP_LOGI(TAG, "closed %s (%lu lines)", s_file, (unsigned long)s_lines);
+}
+
+/* One entry per boot in LOGS/BOOT.TXT: reset reason, and after a crash or watchdog
+ * reset the last log lines from before it. */
+static void save_boot_note(void)
+{
+    FILE *f = fopen(LOG_DIR "/BOOT.TXT", "a");
+    if (!f) {
+        return;
+    }
+    fprintf(f, "=== boot, reset: %s, next log D%04d\n", weblog_reset_reason(), next_file_number());
+    const char *prev = weblog_prev();
+    if (prev) {
+        fputs("--- last lines before the reset:\n", f);
+        fputs(prev, f);
+        fputs("\n--- end\n", f);
+    }
+    fclose(f);
 }
 
 /* ------------------------------------------------------------ task */
@@ -279,6 +298,7 @@ static void sdlog_task(void *arg)
     }
     mkdir(LOG_DIR, 0775);
     load_cfg();
+    save_boot_note();
     ESP_LOGI(TAG, "SD card ready: %d items every %d ms", s_nitems, s_period_ms);
     s_state = ST_IDLE;
 
@@ -416,7 +436,7 @@ cJSON *sdlog_info_json(void)
 
 bool sdlog_file_path(const char *name, char *path, size_t n)
 {
-    if (s_state == ST_NOCARD || !name || file_number(name) < 0) {
+    if (s_state == ST_NOCARD || !name || (file_number(name) < 0 && strcasecmp(name, "BOOT.TXT"))) {
         return false;
     }
     snprintf(path, n, LOG_DIR "/%s", name);

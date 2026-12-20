@@ -83,7 +83,9 @@ static lv_image_dsc_t s_cam_dsc[2];
 static const uint8_t *s_cam_shown;
 static uint32_t  s_mark_until;    /* show "MARK n" until this tick */
 static int       s_mark_shown;
-static bool      s_gestured;      /* this touch was a swipe: do not also count it as a tap */
+static bool      s_gestured;
+static lv_point_t s_press_pt;     /* where this touch started */
+#define SWIPE_MIN_PX 50      /* this touch was a swipe: do not also count it as a tap */
 
 typedef struct {
     const char *name;
@@ -913,7 +915,24 @@ static void touch_cb(lv_event_t *e)
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
         s_gestured = false;
+        lv_indev_get_point(lv_indev_active(), &s_press_pt);
         break;
+    case LV_EVENT_PRESSING: {
+        /* Own swipe check: the page changes as soon as the finger has moved SWIPE_MIN_PX
+         * sideways. LVGL's gesture needs a minimum speed between two touch reads, which a
+         * busy screen (camera page) often missed. */
+        if (s_gestured || !app_screen_is_on()) {
+            break;
+        }
+        lv_point_t pt;
+        lv_indev_get_point(lv_indev_active(), &pt);
+        const int dx = pt.x - s_press_pt.x, dy = pt.y - s_press_pt.y;
+        if (abs(dx) >= SWIPE_MIN_PX && abs(dx) > 2 * abs(dy)) {
+            s_gestured = true;
+            page_show(dx < 0 ? s_page + 1 : s_page - 1);
+        }
+        break;
+    }
     case LV_EVENT_SHORT_CLICKED:
         if (!s_gestured) {
             if (s_page == PAGE_CAMERA && app_screen_is_on()) {
@@ -937,14 +956,6 @@ static void touch_cb(lv_event_t *e)
             app_on_long_press();    /* wakes the screen */
         }
         break;
-    case LV_EVENT_GESTURE: {
-        const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-        if ((dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) && app_screen_is_on()) {
-            s_gestured = true;
-            page_show(dir == LV_DIR_LEFT ? s_page + 1 : s_page - 1);
-        }
-        break;
-    }
     default:
         break;
     }
@@ -1108,6 +1119,7 @@ void hud_ui_create(void)
     lv_obj_set_size(touch, HUD_W, HUD_H);
     lv_obj_set_clickable(touch, true);
     lv_obj_set_gesture_bubble(touch, false);
+    lv_obj_remove_flag(touch, LV_OBJ_FLAG_SCROLLABLE);  /* a drag stays a press: PRESSING keeps coming */
     lv_obj_add_event_cb(touch, touch_cb, LV_EVENT_ALL, NULL);
 
     lv_timer_create(update_cb, 33, NULL);

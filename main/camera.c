@@ -393,6 +393,9 @@ static void cam_task(void *arg)
         esp_cache_msync(s_out[dst], s_out_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
         if (s_want) {
             show_frame((const uint16_t *)s_out[dst], band ? (const uint16_t *)s_band : NULL);
+            /* A full frame keeps the LCD bus busy about 30 ms. Leave a gap so touch and page
+             * changes are handled at once (about 20 frames per second is enough here). */
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
         if (s_frames % 200 == 0) {
             uint32_t so = 0;

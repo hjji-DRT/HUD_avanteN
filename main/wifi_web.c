@@ -204,6 +204,7 @@ static esp_err_t info_get(httpd_req_t *req)
     char rev[8];
     snprintf(rev, sizeof(rev), "v%d.%d", chip.revision / 100, chip.revision % 100);
     cJSON_AddStringToObject(o, "chip_rev", rev);
+    cJSON_AddStringToObject(o, "reset", weblog_reset_reason());
     esp_err_t r = send_json(req, o);
     cJSON_Delete(o);
     return r;

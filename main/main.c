@@ -196,7 +196,9 @@ static void enter_deep_sleep(void)
         gpio_set_level(hold_low[i], 0);
         gpio_hold_en(hold_low[i]);
     }
-    esp_sleep_enable_timer_wakeup((uint64_t)CONFIG_HUD_DEEP_SLEEP_PROBE_S * 1000000ULL);
+    if (CONFIG_HUD_DEEP_SLEEP_PROBE_S > 0) {
+        esp_sleep_enable_timer_wakeup((uint64_t)CONFIG_HUD_DEEP_SLEEP_PROBE_S * 1000000ULL);
+    }
     esp_deep_sleep_start();
 }
 
@@ -219,8 +221,8 @@ static void deep_sleep_task(void *arg)
             continue;       /* just powered up: leave time for the web page / OTA */
         }
         if (now - last_link >= CONFIG_HUD_DEEP_SLEEP_AFTER_S * 1000LL) {
-            ESP_LOGI(TAG, "no ECU answer for %d s: deep sleep, check every %d s",
-                     CONFIG_HUD_DEEP_SLEEP_AFTER_S, CONFIG_HUD_DEEP_SLEEP_PROBE_S);
+            ESP_LOGI(TAG, "no ECU answer for %d s: deep sleep (%s)", CONFIG_HUD_DEEP_SLEEP_AFTER_S,
+                     CONFIG_HUD_DEEP_SLEEP_PROBE_S > 0 ? "timer check" : "wake by power cycle only");
             vTaskDelay(pdMS_TO_TICKS(100));
             if (bsp_display_lock(500)) {
                 esp_lcd_panel_disp_sleep(bsp_display_get_panel_handle(), true);

@@ -72,21 +72,23 @@ menu "HUD Avante N"
             default y
             help
                 With no ECU answer for HUD_DEEP_SLEEP_AFTER_S, the HUD goes into deep sleep
-                (screen, Wi-Fi co-processor and CPU off). It wakes every HUD_DEEP_SLEEP_PROBE_S,
-                asks the ECU once and starts fully only if it answers. Touch cannot wake it
-                (the touch interrupt is not on an LP GPIO).
+                (screen, Wi-Fi co-processor and CPU off). With HUD_DEEP_SLEEP_PROBE_S > 0 it wakes
+                that often, asks the ECU once and starts fully only if it answers. With 0 (default)
+                it sends nothing until power is cycled (unplug and plug in): every request can wake
+                the car's modules and drain the battery. Touch cannot wake it (the touch interrupt
+                is not on an LP GPIO).
         config HUD_DEEP_SLEEP_AFTER_S
             int "Seconds without ECU answer before deep sleep"
             depends on HUD_DEEP_SLEEP
-            default 120
+            default 600
         config HUD_DEEP_SLEEP_COLD_S
             int "After power-up: stay awake at least this long (web / OTA in the garage)"
             depends on HUD_DEEP_SLEEP
             default 300
         config HUD_DEEP_SLEEP_PROBE_S
-            int "Wake-up interval to check the ECU (s)"
+            int "Wake-up interval to check the ECU (s), 0 = never (wake by power cycle only)"
             depends on HUD_DEEP_SLEEP
-            default 5
+            default 0
     endmenu
 
     menu "Turn signal (UDS 0x22, vehicle specific)"
